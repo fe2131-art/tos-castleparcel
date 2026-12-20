@@ -1,0 +1,145 @@
+# ============================================================
+# CastleParcel 2.2.8 for TOS 7 (#1056)
+# - Upstream: https://github.com/junkerderprovinz/castleparcel
+#   (AGPL-3.0, see upstream-LICENSE.txt; LICENSE file is
+#   byte-identical to the canonical AGPL-3.0 text, verified by
+#   diff against gnu.org on 2026-12-21. GitHub API also reports
+#   AGPL-3.0.) Image definition is the upstream repo itself
+#   (same Dockerfile).
+# - Image: junkerderprovinz/castleparcel:2.2.8 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-21: amd64
+#   15,696,084 B
+#   sha256:5c7399622ff83fc90f716277dadeba5e783c8947deec0e8412ffcb5a9ee6178b,
+#   arm64 14,798,393 B
+#   sha256:6d5781fd0b0e37ee705271e73b8bf37715ac5263454ff5d7f5c4016840938a21;
+#   manifest index sha256:57285663fa6de8be11c3d3a4d2b70ecc01217189acb84a7421ccc565249329ce.
+#   Image configs (both arches, same except created): User 0
+#   (root default, overridden below), Entrypoint
+#   ["/castleparcel"], no Cmd, WorkingDir /, EXPOSE 3000/tcp,
+#   built-in HEALTHCHECK ["CMD", "/castleparcel",
+#   "-healthcheck"] (30s/5s/10s/3), Env DATA_DIR=/data,
+#   CONFIG_DIR=/config, PORT=3000. The tag 2.2.8 is pinned;
+#   latest is prohibited. NOTE: Hub tag 2.2 currently resolves
+#   to the same index digest as 2.2.8, but 2.2 is a moving minor
+#   tag (the author rebuilds latest/minor tags on dependency
+#   updates, see the v2.2.8 release notes), so the immutable
+#   patch tag 2.2.8 is used here. GitHub latest release is
+#   v2.2.8 (2026-12-14).
+# - License: AGPL-3.0 (LICENSE file, 34,523 B,
+#   sha256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0;
+#   byte-identical to gnu.org agpl-3.0.txt). The upstream README
+#   states the name CastleParcel, its logo and its branding are
+#   NOT covered by the AGPL-3.0 licence of the code, so this
+#   package uses a self-drawn icon (castleparcel.svg), not the
+#   upstream logo.
+# - Single container, one published port: Web UI on 3000 inside,
+#   19671 on the NAS (the x-app-meta web port). Plain HTTP, no TLS.
+# - Data: /data holds the encrypted blobs, tus uploads in
+#   progress (tmp/) and finalized shares (uploads/); /config
+#   holds the SQLite database (db.sqlite) and the sign-in key
+#   (app.key, generated on first start when
+#   CASTLEPARCEL_APP_KEY is unset). No other write locations
+#   exist in the upstream code (server-go/main.go + config.go
+#   only MkdirAll these four dirs and open the DB; the binary
+#   does no chown/setuid/root work at all).
+# - Non-root: the stock entrypoint IS the static Go binary; it
+#   does no root work, so user 1000:1000 runs it unchanged and
+#   no wrapper is needed or possible (distroless: no shell, no
+#   tools). The TOS installer chowns the appdata folder to the
+#   compose user (same pattern as Loki #107, distroless +
+#   user 10001). D18 residual risk: if the review lab created
+#   appdata root-owned, the binary would fail at boot
+#   (EnsureDataDirs / SQLite open) and there is no in-container
+#   fallback to build, because distroless has no shell. The
+#   boot check (Phase C) documents this failure mode; the
+#   submission relies on the installer chown. See
+#   research/terramaster-apps-1056.md section 4.
+# - Secrets (F10): no literal secret is baked into this file.
+#   There is NO default password: the app is open to anyone who
+#   can reach it until the owner sets a password under Settings,
+#   Sign-in. UPLOAD_PASSWORD is deliberately NOT set here (the
+#   owner may set one later). A forgotten owner password is
+#   reset with a code printed to the container log. Passkeys and
+#   sign-in services (Pocket ID / authentik) are optional and
+#   unset. CASTLEPARCEL_APP_KEY is unset, so the app generates
+#   and keeps app.key in /config.
+# - External connections (C8, see research section 6): no
+#   telemetry. The release check asks api.github.com for the
+#   newest release only when a visitor opens Settings, Info
+#   (cached 1h, failure 5min). The multi-device fortress stays
+#   off until the owner joins one with a pairing phrase; only
+#   then does it use LAN multicast and the project's relay (or
+#   an own relay, or off). Notifications (ntfy, Gotify, Discord,
+#   Slack, Matrix, email, Apprise, webhook) fire only when the
+#   owner configures a channel. APP_LOGO is unset (an outside
+#   logo URL would show visitors' IPs to that host). Encryption
+#   happens in the browser (libsodium XChaCha20-Poly1305); the
+#   server only ever holds ciphertext.
+# - Healthcheck: the image ships a built-in HEALTHCHECK that
+#   runs the binary's own -healthcheck probe against
+#   GET /api/healthcheck (no auth, no rate limit). The compose
+#   repeats the same probe explicitly so verify sees a real
+#   in-container probe of the running app (not a --version
+#   probe). GET /healthz also answers 200 "ok".
+# - /tmp is intentionally NOT bind-mounted: the image's own /tmp
+#   stays writable for the Go runtime even if a TOS /tmp volume
+#   were root-owned in the review lab.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official upstream image (junkerderprovinz/castleparcel on
+    # Docker Hub; the upstream Dockerfile in the same repo builds
+    # it), version-pinned to 2.2.8 for amd64 and arm64 (verified
+    # from the Hub + registry APIs), not latest and not the moving
+    # minor tag 2.2. A static Go binary on distroless
+    # (gcr.io/distroless/static-debian12) that serves the Vue
+    # client as embedded assets plus the JSON/file API. All
+    # encryption happens in the browser; the server only ever
+    # holds ciphertext.
+    image: junkerderprovinz/castleparcel:2.2.8
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # V1 fix: the image runs as root by default (User 0 in the
+    # image config). The binary does no root work at all (no
+    # chown/setuid; it only creates /data + /config and opens the
+    # SQLite database), so it runs unchanged as uid 1000. No
+    # wrapper entrypoint is possible: distroless has no shell.
+    # The TOS installer chowns the appdata folder to this user
+    # (same pattern as Loki #107).
+    user: "1000:1000"
+    environment:
+      # Upstream compose defaults (compose.yaml in the repo):
+      # no size limit, 7-day default expiry, no expiry cap, no
+      # storage quota, per-IP rate limits on, no trusted proxy.
+      # BASE_URL is unset on purpose: share links then use the
+      # address the uploader opened. UPLOAD_PASSWORD is unset on
+      # purpose: the app stays open until the owner sets a
+      # password under Settings, Sign-in (see the .lang).
+      - TZ=UTC
+      - DEFAULT_EXPIRY=7d
+      - MAX_FILE_SIZE=0
+      - MAX_EXPIRY=never
+      - STORAGE_QUOTA=0
+      - RATE_LIMIT=true
+      - TRUST_PROXY=false
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+      - /Volume1/DockerAppData/__APP_ID__/config:/config
+    ports:
+      - "19671:3000"
+    # The image's own HEALTHCHECK, repeated explicitly: the
+    # binary probes itself (GET /api/healthcheck, no auth, no
+    # rate limit). A real probe of the running app.
+    healthcheck:
+      test: ["CMD", "/castleparcel", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+x-app-meta:
+  web:
+    port: 19671
+    protocol: http
